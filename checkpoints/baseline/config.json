@@ -1,0 +1,23 @@
+{
+  "name": "Baseline",
+  "firmware_default": false,
+  "esp32_verified": true,
+  "center_scale": 1.0,
+  "center_bias": 0.0,
+  "conf_threshold": 0.3,
+  "nms_iou": 0.5,
+  "topk_classes": 1,
+  "max_detections": 64,
+  "detection_input_shape": [
+    1,
+    240,
+    320,
+    3
+  ],
+  "detection_output_shape": [
+    1,
+    15,
+    20,
+    12
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "mbv2HX_bb1 QAT INT8 v13",
+  "firmware_default": true,
+  "esp32_verified": true,
+  "center_scale": 2.0,
+  "center_bias": -0.5,
+  "conf_threshold": 0.3,
+  "nms_iou": 0.6,
+  "topk_classes": 2,
+  "max_detections": 100,
+  "detection_input_shape": [
+    1,
+    240,
+    320,
+    3
+  ],
+  "detection_output_shape": [
+    1,
+    30,
+    40,
+    12
+  ],
+  "detection_parameter_count": 199916
+}

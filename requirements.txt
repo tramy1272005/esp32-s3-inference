@@ -1,0 +1,4 @@
+# Python 3.11; CPU inference and the HTTP client on Ubuntu/Windows.
+Pillow==13.0.0
+numpy==2.4.6
+ai-edge-litert==2.4.0
