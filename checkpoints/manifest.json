@@ -1,45 +1,21 @@
 {
-  "checkpoints/baseline/config.json": {
-    "bytes": 343,
-    "sha256": "4ac28794129397d923ef0065240ce65e5536afaa3673e2b33be96a9339c39a36"
+  "checkpoints/ov7670/config.json": {
+    "bytes": 460,
+    "sha256": "4180d3aca287620d5116f28977c741ee4d6a54db8c85b453697f4fd22901024b"
   },
-  "checkpoints/baseline/det_int8.tflite": {
-    "bytes": 42208,
-    "sha256": "4a6ca854b9421a34d1190183fc8d259ba0e3d59825322087dca3c3024c15e859"
-  },
-  "checkpoints/baseline/textcnn_int8.tflite": {
-    "bytes": 15696,
-    "sha256": "2b28835bc7f2adb91de6b4df8af1d64d36af518acf6669b194124125f6d1e80a"
-  },
-  "checkpoints/baseline/vocab.cc": {
-    "bytes": 2554,
-    "sha256": "e0467946894c3f9f315a708aa9911f873bc59fbf24eae3f83d76f04d0495ad34"
-  },
-  "checkpoints/baseline/vocab.h": {
-    "bytes": 75,
-    "sha256": "b1e23cd952e50905287a39f048d9f1349c77babf82e555dd398fb71823f427f7"
-  },
-  "checkpoints/v13/config.json": {
-    "bytes": 398,
-    "sha256": "b54efd51a2b02ad39769d7df5bcc99ed689c8decbb214df29134117a5d2105d8"
-  },
-  "checkpoints/v13/det_int8.tflite": {
+  "checkpoints/ov7670/det_int8.tflite": {
     "bytes": 324536,
-    "sha256": "178b8d8d56dac1852b37d3d3eaf73ef5557d6bd708be40edd54f06fbe9333bfd"
+    "sha256": "a6b74c46cb93b3df4b70d0b24c007388e7dcf97295f649f47cde76fce8802c3c"
   },
-  "checkpoints/v13/mbv2HX_bb1_qat2_full.pth": {
-    "bytes": 901349,
-    "sha256": "a39ec2cdb677ea1a16d7823678290d8423c3c93efee3d45f37a485140d971431"
+  "checkpoints/ov7670/textcnn_int8.tflite": {
+    "bytes": 67056,
+    "sha256": "81d2f3e6699f1db95a7e1efd1e759e86f14fe15dbb47de334a3497f83d04f3c5"
   },
-  "checkpoints/v13/textcnn_int8.tflite": {
-    "bytes": 65776,
-    "sha256": "53886d9d6eab03607ea9a1fbab13c4620ccdbe53a25cceea5fd681dbd5be60d4"
+  "checkpoints/ov7670/vocab.cc": {
+    "bytes": 2840,
+    "sha256": "bea7175853b2a8bb88c4e8a22567256e81f543c08e7e8dd33b22a7b6da96178e"
   },
-  "checkpoints/v13/vocab.cc": {
-    "bytes": 2650,
-    "sha256": "a9babef6ecc1081effd3a6590677aed5d6d5232f694ad51be17ecdab1b78f127"
-  },
-  "checkpoints/v13/vocab.h": {
+  "checkpoints/ov7670/vocab.h": {
     "bytes": 75,
     "sha256": "b1e23cd952e50905287a39f048d9f1349c77babf82e555dd398fb71823f427f7"
   }

@@ -1,12 +1,8 @@
-# Bo model chon trong menuconfig: ESP32-S3 Infer -> Bo model. Firmware lay truc tiep tu checkpoints/<model>/:
+# Firmware nhung bo model duy nhat checkpoints/ov7670/:
 #   det_int8.tflite, textcnn_int8.tflite -> mang C can hang 16 byte (embed_aligned.cmake)
 #   vocab.cc/.h                          -> bien dich thang
 #   config.json                          -> hau xu ly (MODEL_*), cung file tools/infer_pc.py doc
-if(CONFIG_INFER_MODEL_BASELINE)
-    set(model baseline)
-else()
-    set(model v13)
-endif()
+set(model ov7670)
 set(ckpt ${CMAKE_CURRENT_LIST_DIR}/../checkpoints/${model})
 foreach(f det_int8.tflite textcnn_int8.tflite vocab.cc vocab.h config.json)
     if(NOT EXISTS ${ckpt}/${f})

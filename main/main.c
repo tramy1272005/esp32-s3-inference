@@ -2,10 +2,12 @@
  * Web server inference tren ESP32-S3:
  *   GET  /     trang web (tai anh, nhap cau hoi, Run)
  *   POST /run  body = 320x240 RGB888 (230400 byte, trinh duyet da resize) + cau hoi (ASCII, da bo dau)
- *              -> JSON {ms, dets:[{c,s,b:[x1,y1,x2,y2]}], intent, answer}
+ *              -> JSON {ms_det, ms_intent, det, img, dets:[{c,s,b:[x1,y1,x2,y2]}], intent, answer}
+ *   POST /run?img=<so>  body = chi cau hoi: hoi tiep tren anh da gui (so "img" cua phan hoi truoc)
  *   GET  :81/stream  MJPEG camera OV7670 (neu co) - chua noi vao detect/intent
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -122,7 +124,15 @@ static void wifi_start(void)
 
 extern const char index_html[] asm("_binary_index_html_start");
 extern const char index_html_end[] asm("_binary_index_html_end");
-static uint8_t *s_body;   /* PSRAM: anh + cau hoi */
+static uint8_t *s_body;   /* PSRAM: [anh] + cau hoi cua request dang xu ly */
+
+/* Anh gan nhat ESP nhan va box cua anh do. Model tat dinh: cung anh -> dung lai box, giong het chay lai.
+ * s_img_seq tang moi khi co anh moi (0 = chua co anh); trang web gui lai ?img=<so> khi chi gui cau hoi. */
+static uint8_t *s_img;
+static uint32_t s_img_seq;
+static bool s_det_ok;
+static det_t s_det[MAX_DETS];
+static int s_ndet;
 
 static esp_err_t index_get(httpd_req_t *req)
 {
@@ -130,11 +140,12 @@ static esp_err_t index_get(httpd_req_t *req)
     return httpd_resp_send(req, index_html, index_html_end - index_html);
 }
 
-static esp_err_t run_post(httpd_req_t *req)
+static esp_err_t run_request(httpd_req_t *req)
 {
     size_t len = req->content_len;
-    if (len < IMG_BYTES || len > IMG_BYTES + MAX_Q)
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body = 230400 byte RGB + cau hoi");
+    size_t img = len >= IMG_BYTES ? IMG_BYTES : 0;   /* body ngan hon 1 anh = chi co cau hoi */
+    if (len - img > MAX_Q)
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body = [230400 byte RGB] + cau hoi <= 512 byte");
     for (size_t got = 0, timeouts = 0; got < len;) {
         int r = httpd_req_recv(req, (char *)s_body + got, len - got);
         if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < RECV_TIMEOUTS) continue;
@@ -142,42 +153,71 @@ static esp_err_t run_post(httpd_req_t *req)
         got += r;
         timeouts = 0;
     }
-    char *q = (char *)s_body + IMG_BYTES;
-    q[len - IMG_BYTES] = 0;
+    char *q = (char *)s_body + img;
+    q[len - img] = 0;
     normalize_text(q);
 
-    static det_t d[MAX_DETS];
-    camera_stream_pause(true);
+    if (img) {
+        if (!s_img_seq || memcmp(s_body, s_img, IMG_BYTES) != 0) {   /* anh moi -> phai chay detection */
+            memcpy(s_img, s_body, IMG_BYTES);
+            s_img_seq++;
+            s_det_ok = false;
+        }
+    } else {
+        char qs[32], v[12];
+        unsigned long want = 0;
+        if (httpd_req_get_url_query_str(req, qs, sizeof qs) == ESP_OK &&
+            httpd_query_key_value(qs, "img", v, sizeof v) == ESP_OK)
+            want = strtoul(v, NULL, 10);
+        if (!s_img_seq || want != s_img_seq)   /* ESP vua khoi dong lai / client khac da gui anh khac */
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "ESP khong con anh nay, gui kem anh");
+    }
+
     int64_t t0 = esp_timer_get_time();
-    int n = infer_detect(s_body, d, MAX_DETS);
+    int intent = strspn(q, " ") < strlen(q) ? infer_intent(q) : -1;
     int64_t t1 = esp_timer_get_time();
-    int intent = -1;
-    char answer[256] = "";
-    if (n >= 0 && strspn(q, " ") < strlen(q)) {
-        intent = infer_intent(q);
-        if (intent >= 0) make_answer(intent, q, d, n, answer, sizeof answer);
+    /* OUT_OF_SCOPE: dap an khong dung box -> khong can detection; dap an van giong het */
+    bool oos = intent >= 0 && !strcmp(INTENT_NAMES[intent], "OUT_OF_SCOPE");
+    const char *det = s_det_ok ? "cache" : oos ? "skip" : "run";
+    if (!s_det_ok && !oos) {
+        int n = infer_detect(s_img, s_det, MAX_DETS);
+        if (n < 0) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "detection loi");
+        s_ndet = n;
+        s_det_ok = true;
     }
     int64_t t2 = esp_timer_get_time();
-    camera_stream_pause(false);
-    if (n < 0) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "detection loi");
+    int n = s_det_ok ? s_ndet : 0;
+    char answer[256] = "";
+    if (intent >= 0) make_answer(intent, q, s_det, n, answer, sizeof answer);
 
     static char js[MAX_DETS * 80 + 512];
-    size_t p = snprintf(js, sizeof js, "{\"ms_det\":%d,\"ms_intent\":%d,\"dets\":[",
-                        (int)((t1 - t0) / 1000), (int)((t2 - t1) / 1000));
+    size_t p = snprintf(js, sizeof js, "{\"ms_det\":%d,\"ms_intent\":%d,\"det\":\"%s\",\"img\":%u,\"dets\":[",
+                        (int)((t2 - t1) / 1000), (int)((t1 - t0) / 1000), det, (unsigned)s_img_seq);
     for (int i = 0; i < n; i++)
         p += snprintf(js + p, sizeof js - p, "%s{\"c\":\"%s\",\"s\":%.3f,\"b\":[%.4f,%.4f,%.4f,%.4f]}",
-                      i ? "," : "", CLASS_NAMES[d[i].cls], d[i].score, d[i].x1, d[i].y1, d[i].x2, d[i].y2);
+                      i ? "," : "", CLASS_NAMES[s_det[i].cls], s_det[i].score,
+                      s_det[i].x1, s_det[i].y1, s_det[i].x2, s_det[i].y2);
     snprintf(js + p, sizeof js - p, "],\"intent\":\"%s\",\"answer\":\"%s\"}",
              intent >= 0 ? INTENT_NAMES[intent] : "", answer);   /* answer khong chua dau " */
-    ESP_LOGI(TAG, "%d box, det %d ms, intent %s", n, (int)((t1 - t0) / 1000), intent >= 0 ? INTENT_NAMES[intent] : "-");
+    ESP_LOGI(TAG, "%d box (%s), det %d ms, intent %s", n, det, (int)((t2 - t1) / 1000),
+             intent >= 0 ? INTENT_NAMES[intent] : "-");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, js);
+}
+
+static esp_err_t run_post(httpd_req_t *req)
+{
+    camera_stream_pause(true);   /* tu luc nhan anh: stream MJPEG chiem Wi-Fi va CPU, lam tai anh len cham */
+    esp_err_t res = run_request(req);
+    camera_stream_pause(false);
+    return res;
 }
 
 void app_main(void)
 {
     s_body = heap_caps_malloc(IMG_BYTES + MAX_Q + 1, MALLOC_CAP_SPIRAM);
-    ESP_ERROR_CHECK(s_body ? ESP_OK : ESP_ERR_NO_MEM);
+    s_img = heap_caps_malloc(IMG_BYTES, MALLOC_CAP_SPIRAM);
+    ESP_ERROR_CHECK(s_body && s_img ? ESP_OK : ESP_ERR_NO_MEM);
     if (infer_init() != 0) ESP_LOGE(TAG, "Nap model loi -> /run se khong dung duoc");
     wifi_start();
 

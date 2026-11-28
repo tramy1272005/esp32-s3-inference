@@ -1,4 +1,4 @@
-"""Run a bundled baseline/v13 checkpoint on the computer's CPU."""
+"""Run the bundled checkpoint (checkpoints/ov7670, the one the firmware embeds) on the computer's CPU."""
 import json
 import sys
 import time
@@ -6,6 +6,8 @@ import numpy as np
 from ai_edge_litert.interpreter import Interpreter, OpResolverType
 from common import CLASSES, INTENTS, ROOT, images, load_rgb, make_answer, normalize, parser, save_result, utf8_stdout
 import re
+
+CHECKPOINT = "ov7670"   # bo model duy nhat, cung bo main/CMakeLists.txt nhung vao firmware
 
 
 def overlap(a, b):
@@ -59,10 +61,9 @@ def load_model(path):
 def main():
     utf8_stdout()
     cli = parser(__doc__)
-    cli.add_argument("--checkpoint", choices=["baseline", "v13"], default="baseline")
     cli.add_argument("--conf", type=float, help="Override the checkpoint's detection confidence threshold")
     args = cli.parse_args()
-    directory = ROOT / "checkpoints" / args.checkpoint
+    directory = ROOT / "checkpoints" / CHECKPOINT
     profile = json.loads((directory / "config.json").read_text())
     threshold = profile["conf_threshold"] if args.conf is None else args.conf
     if not 0 <= threshold <= 1:
@@ -95,11 +96,11 @@ def main():
             txt.invoke()
             intent = INTENTS[int(txt.get_tensor(to["index"])[0].argmax())]
             answer = make_answer(intent, question, detections)
-        result = {"mode": "pc", "checkpoint": args.checkpoint, "image": path.name, "question": question,
+        result = {"mode": "pc", "checkpoint": CHECKPOINT, "image": path.name, "question": question,
                   "ms_det": ms_det, "ms_intent": round(1000*(time.perf_counter()-start), 2),
                   "dets": [{"c": d["c"], "s": round(d["s"], 3), "b": [round(v, 4) for v in d["b"]]} for d in detections],
                   "intent": intent, "answer": answer}
-        save_result(args.output / "pc" / args.checkpoint, path, image, result)
+        save_result(args.output / "pc" / CHECKPOINT, path, image, result)
         print(json.dumps(result, ensure_ascii=False), flush=True)
 
 

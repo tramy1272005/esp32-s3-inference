@@ -1,7 +1,7 @@
 {
-  "name": "mbv2HX_bb1 QAT INT8 v13",
+  "name": "mbv2HX_bb1 QAT INT8, fine-tune for OV7670 images",
   "firmware_default": true,
-  "esp32_verified": true,
+  "esp32_verified": false,
   "center_scale": 2.0,
   "center_bias": -0.5,
   "conf_threshold": 0.3,
@@ -20,5 +20,6 @@
     40,
     12
   ],
-  "detection_parameter_count": 199916
+  "detection_parameter_count": 199916,
+  "textcnn_parameter_count": 56773
 }

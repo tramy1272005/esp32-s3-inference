@@ -12,8 +12,10 @@ Thư mục này có thể dùng làm thư mục gốc của một repository Git
 | Có ESP32-S3, muốn gửi ảnh bằng Python | `tools/infer_esp.py` | ESP32-S3; Python chỉ chuẩn bị/gửi ảnh |
 | Chưa có board, muốn thử checkpoint | `tools/infer_pc.py` | CPU máy tính |
 
-**Firmware mặc định dùng checkpoint v13** (detection ~3,8 s/ảnh trên ESP32-S3,
-kết quả khớp PC). Checkpoint baseline vẫn chọn được trong `menuconfig` (~1,1 s/ảnh).
+**Firmware dùng một bộ model duy nhất: `checkpoints/ov7670/`** (từ 28/11). Detection fine-tune
+từ v13 cho ảnh OV7670 thật, kèm TextCNN mới hiểu câu LIST kiểu chung kết. Graph detection giống
+hệt v13 nên tốc độ dự kiến như v13 (~3,8 s/ảnh), nhưng chưa đo lại trên board.
+Kết quả trên ảnh OV7670 có nhãn: [checkpoints/README.md](checkpoints/README.md).
 
 Phần cứng đã kiểm thử: **ESP32-S3 N16R8, 16 MB flash, 8 MB PSRAM Octal, OV7670**.
 Môi trường đã chạy thật: Ubuntu, ESP-IDF **v5.5**, Python **3.11**.
@@ -46,13 +48,12 @@ esp32-s3-inference/
 ├── partitions.csv              # App 3 MB, vừa flash 4 MB
 ├── checkpoints/                # Firmware và công cụ PC đều đọc trực tiếp từ đây
 │   ├── README.md
-│   ├── manifest.json          # SHA-256 của các checkpoint/config/vocab
-│   ├── baseline/              # Hai model TFLite + vocab + config
-│   └── v13/                   # Hai model TFLite + vocab + config + .pth
+│   ├── manifest.json          # SHA-256 của checkpoint/config/vocab
+│   └── ov7670/                # Bộ model duy nhất: hai model TFLite + vocab + config
 ├── tools/
 │   ├── common.py
 │   ├── infer_esp.py           # Gửi ảnh tới ESP qua HTTP
-│   ├── infer_pc.py            # Inference CPU, tự chọn decoder theo checkpoint
+│   ├── infer_pc.py            # Inference CPU bằng đúng bộ model của firmware
 │   └── verify_models.py       # Kiểm tra checksum, không cần thư viện Python ngoài
 └── test/
     └── test_logic.c
@@ -216,11 +217,11 @@ cmake --build build -j 4
 
 Kết quả giống `idf.py build`, chỉ giới hạn 4 tiến trình; máy vẫn lag thì dùng `-j 2`.
 
-`menuconfig` là tùy chọn: `sdkconfig.defaults` đã đặt sẵn model v13, PSRAM Octal
-80 MHz, CPU 240 MHz và SSID trống (ESP tự phát AP). Chỉ mở khi cần đổi model, điền
-Wi-Fi nhà hoặc dùng board PSRAM Quad. Trong `menuconfig`:
+`menuconfig` là tùy chọn: `sdkconfig.defaults` đã đặt sẵn PSRAM Octal
+80 MHz, CPU 240 MHz và SSID trống (ESP tự phát AP). Chỉ mở khi cần điền
+Wi-Fi nhà hoặc dùng board PSRAM Quad. Model không chọn trong `menuconfig`: firmware
+luôn nhúng `checkpoints/ov7670/` (log boot in `model ov7670`). Trong `menuconfig`:
 
-- `ESP32-S3 Infer → Bo model`: `v13` (mặc định) hoặc `baseline`.
 - `ESP32-S3 Infer`: để trống WiFi SSID để ESP tự phát AP, hoặc điền mạng 2,4 GHz.
 - `Component config → ESP PSRAM`: PSRAM bật, **Octal**, 80 MHz cho N16R8.
 - CPU mặc định: 240 MHz; camera mặc định QVGA 320×240 RGB565.
@@ -230,7 +231,7 @@ Wi-Fi nhà hoặc dùng board PSRAM Quad. Trong `menuconfig`:
   `Build app runs entirely in RAM` sẽ làm lỗi link bootloader (xem mục 13).
 
 Flash mặc định chỉ sử dụng vùng 4 MB theo cấu hình đã thử; board N16R8 vẫn có
-16 MB flash phần cứng. `partitions.csv` cấp 3 MB cho app; firmware v13 khoảng 1,5 MB.
+16 MB flash phần cứng. `partitions.csv` cấp 3 MB cho app; firmware khoảng 1,5 MB.
 
 Giữ SSID trống là cách thử nhanh, không cần đưa mật khẩu Wi-Fi nhà vào code.
 Cấu hình Wi-Fi cá nhân nằm trong file `sdkconfig` đã được Git bỏ qua.
@@ -425,8 +426,8 @@ chạy ảnh tải lên trình duyệt. Chưa có luồng camera → detection t
 có endpoint `/ask`. Muốn nối camera trực tiếp phải chuyển frame RGB565 sang
 RGB888 rồi gọi `infer_detect()`; vẫn cần trả framebuffer cho driver.
 
-Trong lúc `/run` chạy, stream tạm dừng rồi tự chạy lại: mã hóa JPEG song song
-làm detection v13 chậm từ ~3,9 s lên ~12,3 s, vượt giới hạn 10 s.
+Từ lúc `/run` bắt đầu nhận ảnh đến khi trả kết quả, stream tạm dừng rồi tự chạy lại: mã hóa JPEG song song
+làm detection chậm từ ~3,9 s lên ~12,3 s, vượt giới hạn 10 s.
 
 ## 9. Công cụ Python — chuẩn bị trên Ubuntu và Windows
 
@@ -481,18 +482,18 @@ Kết quả JSON và PNG có bounding box nằm trong `results/esp32/`.
 Ubuntu:
 
 ```bash
-.venv-infer/bin/python tools/infer_pc.py --checkpoint baseline --image input_images/1.jpg --question "Có bao nhiêu chai?"
-.venv-infer/bin/python tools/infer_pc.py --checkpoint v13 --images input_images --question "Điện thoại ở đâu?"
+.venv-infer/bin/python tools/infer_pc.py --images input_images --question "Trong ảnh có gì?"
+.venv-infer/bin/python tools/infer_pc.py --image input_images/1.jpg --question "Có bao nhiêu chai?"
 ```
 
 Windows:
 
 ```powershell
-.\.venv-infer\Scripts\python.exe tools/infer_pc.py --checkpoint baseline --image input_images/1.jpg --question "Có bao nhiêu chai?"
-.\.venv-infer\Scripts\python.exe tools/infer_pc.py --checkpoint v13 --images input_images --question "Điện thoại ở đâu?"
+.\.venv-infer\Scripts\python.exe tools/infer_pc.py --images input_images --question "Trong ảnh có gì?"
+.\.venv-infer\Scripts\python.exe tools/infer_pc.py --image input_images/1.jpg --question "Có bao nhiêu chai?"
 ```
 
-Kết quả nằm trong `results/pc/baseline/` hoặc `results/pc/v13/`.
+Công cụ dùng đúng bộ `checkpoints/ov7670/` mà firmware nhúng. Kết quả nằm trong `results/pc/ov7670/`.
 Các trường `ms_det`, `ms_intent` ở chế độ này đo **trên CPU máy tính**, không phải ESP.
 Dùng `--conf 0.5` để tăng ngưỡng confidence hoặc `--output DUONG_DAN` để đổi nơi lưu.
 `--conf 0.001` tạo nhiều box yếu hơn; không đồng nghĩa model tốt hơn trên ảnh thật.
@@ -500,9 +501,10 @@ Dùng `--conf 0.5` để tăng ngưỡng confidence hoặc `--output DUONG_DAN` 
 ## 10. API của firmware
 
 ```text
-GET  /             Giao diện web
-POST /run          Inference từ RGB888 + câu hỏi ASCII
-GET  :81/stream    Camera MJPEG
+GET  /                Giao diện web
+POST /run             Inference từ RGB888 + câu hỏi ASCII
+POST /run?img=<số>    Hỏi tiếp trên ảnh đã gửi: body chỉ có câu hỏi
+GET  :81/stream       Camera MJPEG
 ```
 
 Body `/run` không phải JSON hay JPEG: **230.400 byte RGB888** (320×240×3,
@@ -515,11 +517,23 @@ Phản hồi minh họa định dạng, không phải kết quả cố định:
 {
   "ms_det": 3780,
   "ms_intent": 2,
+  "det": "run",
+  "img": 1,
   "dets": [{"c": "phone", "s": 0.8, "b": [0.2, 0.3, 0.5, 0.7]}],
   "intent": "COUNT",
   "answer": "Có 1 điện thoại."
 }
 ```
+
+Luồng `/run` bỏ các bước thừa nhưng giữ nguyên đáp án:
+
+- `det` = `run` (vừa chạy detection), `cache` (ảnh giống hệt từng byte ảnh trước, dùng lại box
+  đã tính; model tất định nên kết quả giống chạy lại) hoặc `skip` (intent `OUT_OF_SCOPE`,
+  đáp án không dùng box nên không chạy detection, `dets` rỗng nếu ảnh chưa có box).
+- `img` là số thứ tự ảnh ESP đang giữ. Trang web hỏi tiếp trên cùng ảnh bằng
+  `POST /run?img=<số>` chỉ kèm câu hỏi, khỏi tải lại 230 KB. ESP khởi động lại hoặc
+  máy khác gửi ảnh khác thì số không khớp, ESP trả lỗi 400 và trang web gửi lại cả ảnh.
+- Stream MJPEG tạm dừng ngay từ lúc nhận ảnh, không chỉ lúc chạy model, để nhường Wi-Fi và CPU.
 
 `b` là `[x1,y1,x2,y2]` chuẩn hóa 0..1. Class theo thứ tự:
 `bottle cup phone book mouse box toy_car`. Intent:
@@ -527,67 +541,79 @@ Phản hồi minh họa định dạng, không phải kết quả cố định:
 
 ## 11. Checkpoint và thay model
 
-Xem [checkpoints/README.md](checkpoints/README.md) để biết kích thước và trạng thái kiểm thử.
+Xem [checkpoints/README.md](checkpoints/README.md) để biết kích thước, nguồn dữ liệu và kết quả đánh giá.
 
-Firmware lấy trực tiếp bộ đã chọn trong `checkpoints/<bo>/` khi build:
+Firmware nhúng bộ duy nhất `checkpoints/ov7670/` khi build:
 
 - `det_int8.tflite`, `textcnn_int8.tflite` được nhúng thành mảng căn hàng 16 byte.
 - `vocab.cc/.h` được biên dịch thẳng.
 - `config.json` cấp ngưỡng, NMS và cách decode, cùng file `tools/infer_pc.py` đọc,
   nên firmware và PC luôn dùng một hậu xử lý.
 
-File `.pth` dùng để lưu trữ trọng số; các chương trình inference trong gói sử
-dụng `.tflite`. Không cần mở file `.pth` để chạy demo.
-
-| Mục | baseline | v13 |
-|---|---|---|
-| Detection input | `1×240×320×3`, int8, NHWC | như baseline |
-| Tiền xử lý | RGB/255, quantize bằng scale/zero-point của tensor | như baseline |
-| Detection output | `1×15×20×12`, int8 | `1×30×40×12`, int8 |
-| Decode tâm box | `(sigmoid(t) + cell) / grid` | `(2*sigmoid(t) - 0.5 + cell) / grid` |
-| Score | `sigmoid(obj) * p(class tốt nhất)` | top-2 class mỗi ô, `sigmoid(obj) * p(class)` |
-| NMS IoU / tối đa box | 0,5 / 64 | 0,6 / 100 |
-| Tensor arena đo được | 1.502 KB | 3.691 KB |
-| TextCNN input / output | `1×32` int32 / `1×5` int8 | như baseline |
-| Token | 0 = padding, 1 = unknown, `vocab[k]` có id `k+2` | như baseline |
+| Mục | Giá trị |
+|---|---|
+| Detection input | `1×240×320×3`, int8, NHWC |
+| Tiền xử lý | RGB/255, quantize bằng scale/zero-point của tensor |
+| Detection output | `1×30×40×12`, int8 |
+| Decode tâm box | `(2*sigmoid(t) - 0.5 + cell) / grid` |
+| Score | top-2 class mỗi ô, `sigmoid(obj) * p(class)` |
+| Ngưỡng / NMS IoU / tối đa box | 0,3 / 0,6 / 100 |
+| Tensor arena | 3.691 KB (đo với v13 trên board; cùng graph 45 operator) |
+| TextCNN input / output | `1×32` int32 / `1×5` int8 |
+| Token | 0 = padding, 1 = unknown, `vocab[k]` có id `k+2` (291 từ) |
 
 Mọi ô vượt ngưỡng đều được giữ lại, sắp xếp theo score rồi mới NMS và cắt còn số box tối đa.
 
-v13 có 4 lớp depthwise conv dilation 2. Kernel ESP-NN của esp-tflite-micro chỉ
+Detection có 4 lớp depthwise conv dilation 2. Kernel ESP-NN của esp-tflite-micro chỉ
 tăng tốc dilation 1, các lớp này rơi về kernel tham chiếu và mất 12,1 s / 15,3 s.
 `main/dw_conv.cc` tách mỗi lớp thành 4 conv thường trên 4 lưới con rồi chạy
 ESP-NN, kết quả giống từng bit. ESP-NN cũng được bật chế độ hai lõi.
 
-Thêm bộ model mới: tạo `checkpoints/<ten>/` đủ 5 file như trên, thêm lựa chọn
-trong `main/Kconfig.projbuild` và ánh xạ trong `main/CMakeLists.txt`, đo arena
-(log `arena dung ... KB`) rồi sửa `DET_ARENA_KB`. Nếu thiếu operator,
-`AllocateTensors` sẽ báo lỗi; khi đó thêm vào `REGISTER_OPS` trong `main/model_config.h`.
+Thay model: chép file mới đè lên `checkpoints/ov7670/` (giữ nguyên tên 5 file), sửa
+`config.json` nếu cách decode khác, cập nhật SHA-256 trong `checkpoints/manifest.json` rồi chạy
+`tools/verify_models.py`. Model khác kiến trúc cần đo lại arena (log `arena dung ... KB`)
+và sửa `DET_ARENA_KB`. Nếu thiếu operator, `AllocateTensors` sẽ báo lỗi; khi đó thêm
+vào `REGISTER_OPS` trong `main/model_config.h`.
 Bật `ESP32-S3 Infer → Log thoi gian tung loai op` để xem thời gian từng op qua serial.
 
 ## 12. Kết quả kiểm thử đã có
 
-Trên ESP32-S3 N16R8 + OV7670, ESP-IDF 5.5, 4 ảnh thật (chạy ảnh nhúng sẵn, đọc kết quả qua serial):
+Trên ESP32-S3 N16R8 + OV7670, ESP-IDF 5.5, 4 ảnh thật (chạy ảnh nhúng sẵn, đọc kết quả qua serial).
+Số đo với model v13 trước đây; `ov7670` có cùng graph detection nên dự kiến cùng tốc độ:
 
-| Chỉ số | v13 | baseline |
-|---|---|---|
-| Detection, không Wi-Fi/camera | 3,52 s | – |
-| Detection, Wi-Fi AP + camera bật | 3,78 s | 1,08 s |
-| Như trên, stream MJPEG đang mở và tạm dừng khi chạy | 3,89 s | 1,14 s |
-| Stream mở và không tạm dừng (trước bản sửa) | 12,3 s | 5,0 s |
-| TextCNN | 9–11 ms | 2–3 ms |
-| Box, class, thứ tự, intent so với `tools/infer_pc.py` | khớp 4/4 ảnh | khớp 4/4 ảnh |
+| Chỉ số | v13 |
+|---|---|
+| Detection, không Wi-Fi/camera | 3,52 s |
+| Detection, Wi-Fi AP + camera bật | 3,78 s |
+| Như trên, stream MJPEG đang mở và tạm dừng khi chạy | 3,89 s |
+| Stream mở và không tạm dừng (trước bản sửa) | 12,3 s |
+| TextCNN | 9–11 ms |
+| Box, class, thứ tự, intent so với `tools/infer_pc.py` | khớp 4/4 ảnh |
 
-Trước khi thêm `dw_conv.cc`, v13 mất 15,4 s/ảnh.
-
-Bản baseline trước đó cũng đã thử qua HTTP `/run` với 9 ảnh thật, 13/13 lượt
-thành công và khớp PC (1.114–1.165 ms/lượt).
+Trước khi thêm `dw_conv.cc`, detection mất 15,4 s/ảnh.
 
 Đây là kiểm thử khả năng chạy, **không phải độ chính xác detection trên dataset có nhãn**.
-Cần đánh giá model trên ảnh thật của camera.
+Độ chính xác trên 20 ảnh OV7670 có nhãn nằm ở [checkpoints/README.md](checkpoints/README.md).
 
-TextCNN v13 phân loại sai một số câu LIST tự nhiên: `Trong ảnh có những đồ vật gì?`,
-`Trong ảnh có gì?`, `Kể tên các đồ vật` đều ra `OUT_OF_SCOPE` (từ `nhung` không
-có trong vocab). `Liệt kê các đồ vật trong ảnh` cho kết quả đúng.
+`ov7670` chưa nạp lên board. Đã kiểm trên PC ngày 28/11 với 20 ảnh OV7670 và 10.088 câu hỏi
+(BTC train/test, challenge, câu kiểu chung kết):
+
+| Khâu của firmware | So với model gốc (TFLite, `tools/infer_pc.py`) |
+|---|---|
+| TFLite Micro (runtime của firmware, kernel tham chiếu), detection | Output int8 giống hệt, 20/20 ảnh |
+| TFLite Micro, TextCNN | Lệch ±1 mức lượng tử ở 22/10.088 câu, không câu nào đổi intent |
+| `main/logic.c` biên dịch trên máy tính: LUT input | 256/256 giá trị |
+| Decode + NMS | 20/20 ảnh cùng box, class, thứ tự; tọa độ/score lệch ≤ 1,2e-7 |
+| Tokenize (chuỗi từ trang web và từ `infer_esp.py`) | 10.088/10.088 câu |
+| `make_answer` | 880/880 câu trả lời (20 ảnh × 44 câu) |
+
+Kernel ESP-NN tối ưu cho ESP32-S3 chỉ kiểm được trên board; v13 (cùng graph) đã khớp PC 4/4 ảnh
+qua serial. Sau khi nạp `ov7670`, chạy `tools/infer_esp.py` trên vài ảnh, so với `tools/infer_pc.py`
+và đo lại thời gian ở bảng trên.
+
+TextCNN của v13 từng phân loại sai một số câu LIST tự nhiên (`Trong ảnh có những đồ vật gì?`,
+`Trong ảnh có gì?`, `Kể tên các đồ vật` ra `OUT_OF_SCOPE`). TextCNN hiện tại trả `LIST` cho
+các câu này; đúng 43/44 câu kiểu chung kết tự viết (v13: 34/44).
 
 ## 13. Lỗi thường gặp
 

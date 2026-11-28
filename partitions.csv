@@ -1,4 +1,4 @@
-# App 3 MB (firmware ~1.5 MB voi model v13), van vua flash 4 MB
+# App 3 MB (firmware ~1.5 MB), van vua flash 4 MB
 # Name,   Type, SubType, Offset,  Size
 nvs,      data, nvs,     0x9000,  0x6000,
 phy_init, data, phy,     0xf000,  0x1000,

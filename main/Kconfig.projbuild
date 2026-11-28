@@ -1,18 +1,6 @@
 menu "ESP32-S3 Infer"
 
-choice INFER_MODEL
-    prompt "Bo model"
-    default INFER_MODEL_V13
-    help
-        Firmware nhung checkpoints/<bo>/ (2 file .tflite, vocab, config.json).
-
-config INFER_MODEL_V13
-    bool "v13 (MobileNetV2, luoi 30x40)"
-
-config INFER_MODEL_BASELINE
-    bool "baseline (luoi 15x20)"
-
-endchoice
+comment "Model: checkpoints/ov7670 (bo duy nhat, khong chon o day)"
 
 config INFER_PROFILE
     bool "Log thoi gian tung loai op detection sau moi lan chay"

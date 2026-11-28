@@ -5,7 +5,7 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# PSRAM bat buoc: tensor arena detection v13 3.7 MB (baseline 1.5 MB).
+# PSRAM bat buoc: tensor arena detection 3.7 MB.
 # Board N16R8 / N8R8 = Octal. Board Quad PSRAM -> CONFIG_SPIRAM_MODE_QUAD=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
@@ -22,5 +22,5 @@ CONFIG_CAMERA_CORE1=y
 CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 
-# Detection v13 ~3.9 s chay lien tuc trong task httpd -> watchdog IDLE mac dinh 5 s de bao gia
+# Detection ~3.9 s chay lien tuc trong task httpd -> watchdog IDLE mac dinh 5 s de bao gia
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=10

@@ -91,6 +91,8 @@ const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 let img = null;   // Image hoac canvas (anh chup tu camera)
 let busy = false, runId = 0;   // dang cho /run; runId tang khi doi anh -> bo ket qua cua anh cu
+let espImg = null;   // anh ESP dang giu {id: runId, seq: so "img" ESP tra ve} -> hoi tiep chi gui cau hoi
+const DET_NOTE = { cache: ' (dùng lại kết quả của ảnh này)', skip: ' (bỏ qua, câu hỏi ngoài phạm vi)' };
 
 function resetResult() {
   ctx.clearRect(0, 0, cv.width, cv.height); $('cvHint').hidden = false;
@@ -172,25 +174,32 @@ $('run').onclick = async () => {
   busy = true; $('run').disabled = true; $('status').className = 'msg'; $('status').textContent = 'Đang chạy...';
   const id = runId;
   try {
-    // resize kieu stretch ve 320x240 giong cv2.resize trong notebook
-    const oc = document.createElement('canvas'); oc.width = W; oc.height = H;
-    const octx = oc.getContext('2d'); octx.drawImage(img, 0, 0, W, H);
-    const rgba = octx.getImageData(0, 0, W, H).data, rgb = new Uint8Array(W * H * 3);
-    for (let i = 0, j = 0; i < rgba.length; i += 4) { rgb[j++] = rgba[i]; rgb[j++] = rgba[i+1]; rgb[j++] = rgba[i+2]; }
     // vocab TextCNN la tieng Viet khong dau
     const q = $('q').value.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
       .replace(/[^\x20-\x7e]/g, ' ').slice(0, 500);
-    const body = new Uint8Array(rgb.length + q.length); body.set(rgb); body.set(new TextEncoder().encode(q), rgb.length);
-
-    const r = await fetch('/run', { method: 'POST', body });
+    const qb = new TextEncoder().encode(q);
+    let r = null;
+    // ESP con giu anh nay -> chi gui cau hoi, khong tai lai 230 KB; box y het lan chay dau (ESP luu ket qua)
+    if (espImg && espImg.id === id) r = await fetch(`/run?img=${espImg.seq}`, { method: 'POST', body: qb });
+    if (!r || !r.ok) {   // lan dau voi anh nay, hoac ESP khong con anh (khoi dong lai / may khac gui anh)
+      // resize kieu stretch ve 320x240 giong cv2.resize trong notebook
+      const oc = document.createElement('canvas'); oc.width = W; oc.height = H;
+      const octx = oc.getContext('2d'); octx.drawImage(img, 0, 0, W, H);
+      const rgba = octx.getImageData(0, 0, W, H).data, body = new Uint8Array(W * H * 3 + qb.length);
+      for (let i = 0, k = 0; i < rgba.length; i += 4) { body[k++] = rgba[i]; body[k++] = rgba[i+1]; body[k++] = rgba[i+2]; }
+      body.set(qb, W * H * 3);
+      r = await fetch('/run', { method: 'POST', body });
+    }
     if (!r.ok) throw new Error(await r.text());
     const j = await r.json();
     if (id !== runId) return;   // da doi anh trong luc cho -> khong ve ket qua cu len anh moi
+    espImg = { id, seq: j.img };
     draw(j.dets);
     $('intent').textContent = j.intent || '–';
     $('answer').textContent = j.answer || '–';
-    $('time').textContent = `detect ${j.ms_det} ms · intent ${j.ms_intent} ms`;
-    $('list').innerHTML = j.dets.length ? '' : '<tr><td colspan="3">Không phát hiện đối tượng</td></tr>';
+    $('time').textContent = `detect ${j.ms_det} ms${DET_NOTE[j.det] || ''} · intent ${j.ms_intent} ms`;
+    $('list').innerHTML = j.dets.length ? '' : `<tr><td colspan="3">${j.det === 'skip'
+      ? 'Câu hỏi ngoài phạm vi: không chạy detection' : 'Không phát hiện đối tượng'}</td></tr>`;
     j.dets.forEach((d, i) => {
       const tr = $('list').insertRow();
       tr.insertCell().textContent = i + 1; tr.insertCell().textContent = d.c; tr.insertCell().textContent = d.s.toFixed(3);
