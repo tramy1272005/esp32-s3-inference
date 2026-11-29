@@ -49,7 +49,10 @@
     <input id="file" type="file" accept="image/*">
     <label for="q">Câu hỏi</label>
     <input id="q" type="text" placeholder="VD: Có bao nhiêu cái cốc trong ảnh?">
-    <div class="row"><button id="run" disabled>Run</button></div>
+    <div class="row">
+      <button id="run" disabled>Run</button>
+      <button id="runCam" disabled title="Chụp khung hình camera đang hiện rồi chạy câu hỏi trên">Run từ camera</button>
+    </div>
     <div class="msg" id="status" role="status"></div>
   </section>
 
@@ -75,7 +78,8 @@
     <div class="kv">
       <span>Intent</span><b id="intent">–</b>
       <span>Trả lời</span><b id="answer">–</b>
-      <span>Thời gian</span><span id="time">–</span>
+      <span>Tổng thời gian</span><b id="total">–</b>
+      <span>Trên ESP</span><span id="time">–</span>
     </div>
     <table>
       <thead><tr><th>#</th><th>Đối tượng</th><th>Score</th></tr></thead>
@@ -96,7 +100,8 @@ const DET_NOTE = { cache: ' (dùng lại kết quả của ảnh này)', skip: '
 
 function resetResult() {
   ctx.clearRect(0, 0, cv.width, cv.height); $('cvHint').hidden = false;
-  $('intent').textContent = $('answer').textContent = $('time').textContent = '–';
+  $('intent').textContent = $('answer').textContent = $('time').textContent = $('total').textContent = '–';
+  $('total').className = '';
   $('list').innerHTML = '<tr><td colspan="3">Chưa chạy</td></tr>';
 }
 
@@ -139,13 +144,22 @@ const cam = new Image();
 cam.className = 'media'; cam.alt = 'Camera OV7670'; cam.crossOrigin = 'anonymous'; cam.hidden = true;
 $('camBox').prepend(cam);
 const camMsg = (t, err) => { $('camMsg').className = err ? 'msg err' : 'msg'; $('camMsg').textContent = t; };
+let camLive = false;   // dang co hinh tu camera -> nut "Run tu camera" chup duoc khung hinh
+function camFrame() {   // khung hinh camera dang hien -> canvas (MJPEG co CORS nen canvas khong bi "tainted")
+  const c = document.createElement('canvas');
+  c.width = cam.naturalWidth || W; c.height = cam.naturalHeight || H;
+  c.getContext('2d').drawImage(cam, 0, 0, c.width, c.height);
+  return c;
+}
 cam.onload = () => {
   $('camHint').hidden = true; $('camShot').disabled = false;
   camMsg('Camera live · QVGA 320×240');
+  camLive = true; setBusy(busy);
 };
 cam.onerror = () => {
   cam.hidden = true; $('camHint').hidden = false; $('camShot').disabled = true;
   camMsg('Không có camera (hoặc camera lỗi).', true);
+  camLive = false; setBusy(busy);
 };
 $('camOn').onclick = () => {
   cam.hidden = false; camMsg('Đang kết nối camera...');
@@ -154,11 +168,10 @@ $('camOn').onclick = () => {
 $('camOff').onclick = () => {
   cam.removeAttribute('src'); cam.hidden = true; $('camHint').hidden = false; $('camShot').disabled = true;
   camMsg('Đã dừng.');
+  camLive = false; setBusy(busy);
 };
 $('camShot').onclick = () => {   // chi chup frame dang hien va luu file, khong dua vao model
-  const c = document.createElement('canvas');
-  c.width = cam.naturalWidth || W; c.height = cam.naturalHeight || H;
-  c.getContext('2d').drawImage(cam, 0, 0, c.width, c.height);
+  const c = camFrame();
   c.toBlob(b => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(b);
@@ -167,50 +180,76 @@ $('camShot').onclick = () => {   // chi chup frame dang hien va luu file, khong 
     camMsg(`Đã chụp ${c.width}×${c.height}: ${a.download}`);
   }, 'image/jpeg', 0.92);
 };
-$('camOn').onclick();
+function setBusy(b) {   // ESP chi co 1 task httpd -> moi luc chi 1 request /run (ca 2 nut Run)
+  busy = b; $('run').disabled = b || !img; $('runCam').disabled = b || !camLive;
+}
 
-$('run').onclick = async () => {
-  if (busy || !img) return;
-  busy = true; $('run').disabled = true; $('status').className = 'msg'; $('status').textContent = 'Đang chạy...';
+function showResult(j) {   // ve box + dien khung Ket qua
+  draw(j.dets);
+  $('intent').textContent = j.intent || '–';
+  $('answer').textContent = j.answer || '–';
+  $('time').textContent = `detect ${j.ms_det} ms${DET_NOTE[j.det] || ''} · intent ${j.ms_intent} ms`;
+  $('list').innerHTML = j.dets.length ? '' : `<tr><td colspan="3">${j.det === 'skip'
+    ? 'Câu hỏi ngoài phạm vi: không chạy detection' : 'Không phát hiện đối tượng'}</td></tr>`;
+  j.dets.forEach((d, i) => {
+    const tr = $('list').insertRow();
+    tr.insertCell().textContent = i + 1; tr.insertCell().textContent = d.c; tr.insertCell().textContent = d.s.toFixed(3);
+  });
+}
+
+// Gui anh dang o khung Anh goc (img) + cau hoi len ESP /run. Tra JSON cua ESP, hoac null neu anh bi doi luc cho.
+async function infer(question) {
+  const id = runId;
+  // vocab TextCNN la tieng Viet khong dau
+  const q = question.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .replace(/[^\x20-\x7e]/g, ' ').slice(0, 500);
+  const qb = new TextEncoder().encode(q);
+  let r = null;
+  // ESP con giu anh nay -> chi gui cau hoi, khong tai lai 230 KB; box y het lan chay dau (ESP luu ket qua)
+  if (espImg && espImg.id === id) r = await fetch(`/run?img=${espImg.seq}`, { method: 'POST', body: qb });
+  if (!r || !r.ok) {   // lan dau voi anh nay, hoac ESP khong con anh (khoi dong lai / may khac gui anh)
+    // resize kieu stretch ve 320x240 giong cv2.resize trong notebook
+    const oc = document.createElement('canvas'); oc.width = W; oc.height = H;
+    const octx = oc.getContext('2d'); octx.drawImage(img, 0, 0, W, H);
+    const rgba = octx.getImageData(0, 0, W, H).data, body = new Uint8Array(W * H * 3 + qb.length);
+    for (let i = 0, k = 0; i < rgba.length; i += 4) { body[k++] = rgba[i]; body[k++] = rgba[i+1]; body[k++] = rgba[i+2]; }
+    body.set(qb, W * H * 3);
+    r = await fetch('/run', { method: 'POST', body });
+  }
+  if (!r.ok) throw new Error(await r.text());
+  const j = await r.json();
+  if (id !== runId) return null;   // da doi anh trong luc cho -> khong ve ket qua cu len anh moi
+  espImg = { id, seq: j.img };
+  showResult(j);
+  return j;
+}
+
+const LIMIT_MS = 5000;   // luat chung ket: toi da 5 s moi cau, qua -> 0 diem
+
+// fromCam: chup khung hinh camera dang hien lam anh goc roi chay; nguoc lai chay voi anh da tai len
+async function runQuestion(fromCam) {
+  if (busy || (fromCam ? !camLive : !img)) return;
+  const t0 = performance.now();   // tinh tu luc bam Run den luc co dap an
+  if (fromCam) setImage(camFrame(), 'Khung hình camera lúc bấm Run');
+  setBusy(true); $('status').className = 'msg'; $('status').textContent = 'Đang chạy...';
   const id = runId;
   try {
-    // vocab TextCNN la tieng Viet khong dau
-    const q = $('q').value.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
-      .replace(/[^\x20-\x7e]/g, ' ').slice(0, 500);
-    const qb = new TextEncoder().encode(q);
-    let r = null;
-    // ESP con giu anh nay -> chi gui cau hoi, khong tai lai 230 KB; box y het lan chay dau (ESP luu ket qua)
-    if (espImg && espImg.id === id) r = await fetch(`/run?img=${espImg.seq}`, { method: 'POST', body: qb });
-    if (!r || !r.ok) {   // lan dau voi anh nay, hoac ESP khong con anh (khoi dong lai / may khac gui anh)
-      // resize kieu stretch ve 320x240 giong cv2.resize trong notebook
-      const oc = document.createElement('canvas'); oc.width = W; oc.height = H;
-      const octx = oc.getContext('2d'); octx.drawImage(img, 0, 0, W, H);
-      const rgba = octx.getImageData(0, 0, W, H).data, body = new Uint8Array(W * H * 3 + qb.length);
-      for (let i = 0, k = 0; i < rgba.length; i += 4) { body[k++] = rgba[i]; body[k++] = rgba[i+1]; body[k++] = rgba[i+2]; }
-      body.set(qb, W * H * 3);
-      r = await fetch('/run', { method: 'POST', body });
+    if (await infer($('q').value)) {
+      const ms = performance.now() - t0;
+      $('total').textContent = (ms / 1000).toFixed(2) + ' s' + (ms > LIMIT_MS ? ` (quá ${LIMIT_MS / 1000} s)` : '');
+      $('total').className = ms > LIMIT_MS ? 'err' : '';
+      $('status').textContent = '';
     }
-    if (!r.ok) throw new Error(await r.text());
-    const j = await r.json();
-    if (id !== runId) return;   // da doi anh trong luc cho -> khong ve ket qua cu len anh moi
-    espImg = { id, seq: j.img };
-    draw(j.dets);
-    $('intent').textContent = j.intent || '–';
-    $('answer').textContent = j.answer || '–';
-    $('time').textContent = `detect ${j.ms_det} ms${DET_NOTE[j.det] || ''} · intent ${j.ms_intent} ms`;
-    $('list').innerHTML = j.dets.length ? '' : `<tr><td colspan="3">${j.det === 'skip'
-      ? 'Câu hỏi ngoài phạm vi: không chạy detection' : 'Không phát hiện đối tượng'}</td></tr>`;
-    j.dets.forEach((d, i) => {
-      const tr = $('list').insertRow();
-      tr.insertCell().textContent = i + 1; tr.insertCell().textContent = d.c; tr.insertCell().textContent = d.s.toFixed(3);
-    });
-    $('status').textContent = '';
   } catch (e) {
     if (id === runId) { $('status').className = 'msg err'; $('status').textContent = 'Lỗi: ' + e.message; }
   } finally {
-    busy = false; $('run').disabled = !img;
+    setBusy(false);
   }
-};
+}
+$('run').onclick = () => runQuestion(false);
+$('runCam').onclick = () => runQuestion(true);
+
+$('camOn').onclick();
 </script>
 </body>
 </html>
